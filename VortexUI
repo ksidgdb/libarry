@@ -1493,18 +1493,43 @@ function Builders.Dropdown(win, parent, text, options, default, callback, flag, 
 	function obj:Get()
 		return getValue()
 	end
+
 	function obj:Refresh(newOptions)
-		options = ToStrings(newOptions)
+		newOptions = ToStrings(newOptions)
+	
+		-- รายชื่อเหมือนเดิม: ไม่ต้องทำอะไรเลย
+		if #newOptions == #options then
+			local same = true
+			for i, o in ipairs(newOptions) do
+				if o ~= options[i] then
+					same = false
+					break
+				end
+			end
+			if same then
+				return
+			end
+		end
+	
+		options = newOptions
+		local selectionChanged = false
 		if multi then
 			for k in pairs(selected) do
 				if not table.find(options, k) then
 					selected[k] = nil
+					selectionChanged = true
 				end
 			end
 		elseif not (single and table.find(options, single)) then
 			single = options[1]
+			selectionChanged = true
 		end
-		commit()
+	
+		if selectionChanged then
+			commit() -- ค่าที่เลือกเปลี่ยนจริง (เช่น เป้าหมายออกเกม) ถึงจะเล่นอนิเมชัน + เรียกคอลแบ็ก
+		else
+			valueLabel.Text = displayText() -- แค่รายการเปลี่ยน อัปเดตเงียบ ๆ ไม่มีอนิเมชัน
+		end
 	end
 
 	box.MouseButton1Click:Connect(function()
