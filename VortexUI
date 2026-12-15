@@ -1,5 +1,6 @@
 --[[
     VortexUI (Clean) - single fixed palette, NO theme switching.
+    Look: black-hole dark space. Animated star dust orbits a rotating accretion disk.
 
     USAGE
         local Library = loadstring(readfile("VortexUI_Clean.lua"))()
@@ -28,6 +29,7 @@ local UIS = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
 local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
 
 --------------------------------------------------------------------------------
 -- Library table + static configuration
@@ -56,15 +58,17 @@ local Config = {
 	DefaultConfigName = "default",
 	SidebarWidth = 150,
 	SidebarCollapsedWidth = 48,
+	ElementAlpha = 0.2, -- row transparency so star dust shows through
 	Colors = {
-		Background = Color3.fromRGB(18, 18, 22),
-		Sidebar = Color3.fromRGB(24, 24, 30),
-		Element = Color3.fromRGB(32, 32, 40),
-		ElementHover = Color3.fromRGB(42, 42, 52),
-		Stroke = Color3.fromRGB(52, 52, 64),
-		Text = Color3.fromRGB(235, 235, 240),
-		SubText = Color3.fromRGB(150, 150, 165),
-		Accent = Color3.fromRGB(220, 55, 65),
+		Background = Color3.fromRGB(5, 5, 9),
+		Sidebar = Color3.fromRGB(9, 8, 15),
+		Element = Color3.fromRGB(15, 14, 24),
+		ElementHover = Color3.fromRGB(28, 24, 44),
+		Stroke = Color3.fromRGB(42, 36, 64),
+		Text = Color3.fromRGB(236, 232, 245),
+		SubText = Color3.fromRGB(140, 132, 168),
+		Accent = Color3.fromRGB(255, 148, 64), -- accretion-disk orange
+		Glow = Color3.fromRGB(140, 92, 255),   -- violet halo
 		Success = Color3.fromRGB(70, 200, 110),
 		Error = Color3.fromRGB(230, 70, 70),
 		Warning = Color3.fromRGB(235, 175, 60),
@@ -254,6 +258,133 @@ local function Tint(obj, color)
 end
 
 --------------------------------------------------------------------------------
+-- Space FX: star dust + black hole   (tune the numbers to taste)
+--------------------------------------------------------------------------------
+-- Star dust: tiny twinkling dots that orbit and slowly spiral into the hole.
+-- cxScale / cyScale = hole center as fraction of the layer.
+local function CreateStarDust(layer, count, cxScale, cyScale)
+	local tints = {
+		Color3.fromRGB(255, 255, 255),
+		Color3.fromRGB(200, 190, 255),
+		Color3.fromRGB(255, 215, 170),
+	}
+	local stars = {}
+	for i = 1, count do
+		local sz = math.random(1, 3)
+		local f = New("Frame", {
+			Size = UDim2.fromOffset(sz, sz), BackgroundColor3 = tints[math.random(#tints)],
+			BorderSizePixel = 0, Parent = layer,
+		})
+		Corner(f, sz)
+		stars[i] = {
+			f = f, x = math.random() * 580, y = math.random() * 380,
+			base = 0.15 + math.random() * 0.5,   -- base transparency
+			phase = math.random() * 6.28, rate = 0.8 + math.random() * 2, -- twinkle
+			speed = 0.6 + math.random() * 0.8,   -- orbit speed multiplier
+		}
+	end
+
+	return function(dt, t)
+		local size = layer.AbsoluteSize
+		if size.X == 0 then return end
+		local cx, cy = size.X * cxScale, size.Y * cyScale
+		local maxR = math.max(size.X, size.Y) * 1.2
+		for _, st in ipairs(stars) do
+			local dx, dy = st.x - cx, st.y - cy
+			local r = math.sqrt(dx * dx + dy * dy)
+			if r < 30 or r > maxR then -- swallowed or lost: respawn somewhere in view
+				for _ = 1, 5 do
+					st.x, st.y = math.random() * size.X, math.random() * size.Y
+					dx, dy = st.x - cx, st.y - cy
+					r = math.sqrt(dx * dx + dy * dy)
+					if r > 150 then break end
+				end
+			end
+			local w = (45 / (r + 50)) * st.speed * dt          -- closer = faster orbit
+			local co, si = math.cos(w), math.sin(w)
+			local nx, ny = dx * co - dy * si, dx * si + dy * co
+			local nr = math.max(r - (2 + 400 / (r + 60)) * dt * st.speed, 1) -- slow inward drift
+			local k = nr / math.max(r, 1)
+			st.x, st.y = cx + nx * k, cy + ny * k
+			st.f.Position = UDim2.fromOffset(st.x, st.y)
+			st.f.BackgroundTransparency = math.clamp(st.base + 0.25 * math.sin(t * st.rate + st.phase), 0, 1)
+		end
+	end
+end
+
+-- Black hole: dark core + photon ring + tilted accretion disks (rotating gradients) + violet halo.
+-- size = core diameter in px. Returns an update function(dt, t).
+local function CreateBlackHole(parent, size, pos, groupAlpha)
+	local group = New("CanvasGroup", {
+		Name = "BlackHole", AnchorPoint = Vector2.new(0.5, 0.5), Position = pos,
+		Size = UDim2.fromOffset(size * 2.2, size * 2.2), BackgroundTransparency = 1,
+		GroupTransparency = groupAlpha or 0, Parent = parent,
+	})
+	local function circle(d)
+		local f = New("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(d, d), BackgroundTransparency = 1, BorderSizePixel = 0, Parent = group,
+		})
+		Corner(f, d)
+		return f
+	end
+	local function ring(frame, thickness, transparency)
+		local st = New("UIStroke", {
+			Thickness = thickness, Transparency = transparency or 0, Color = Color3.new(1, 1, 1),
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = frame,
+		})
+		local grad = New("UIGradient", {
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, C.Accent),
+				ColorSequenceKeypoint.new(0.35, Color3.fromRGB(255, 240, 210)),
+				ColorSequenceKeypoint.new(0.65, C.Glow),
+				ColorSequenceKeypoint.new(1, C.Accent),
+			}),
+			Parent = st,
+		})
+		return st, grad
+	end
+
+	-- violet halo (soft, pulsing)
+	local halos = {}
+	for i = 1, 3 do
+		local h = circle(size * (1.25 + 0.2 * i))
+		local st = New("UIStroke", {
+			Thickness = 2, Color = C.Glow, Transparency = 0.6 + 0.1 * i,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = h,
+		})
+		halos[i] = { stroke = st, base = 0.6 + 0.1 * i }
+	end
+	-- core
+	local core = circle(size)
+	core.BackgroundColor3 = Color3.new(0, 0, 0)
+	core.BackgroundTransparency = 0
+	-- photon ring
+	local _, gPhoton = ring(circle(size * 1.06), math.max(2, size / 40), 0)
+	-- tilted accretion disks
+	local function disk(w, h, thickness, transparency)
+		local d = New("Frame", {
+			AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(w, h), Rotation = -14,
+			BackgroundTransparency = 1, BorderSizePixel = 0, Parent = group,
+		})
+		New("UICorner", { CornerRadius = UDim.new(0.5, 0), Parent = d })
+		return ring(d, thickness, transparency)
+	end
+	local _, gDisk1 = disk(size * 1.9, size * 0.46, math.max(3, size / 22), 0)
+	local _, gDisk2 = disk(size * 1.6, size * 0.34, math.max(2, size / 40), 0.35)
+
+	return function(dt, t)
+		gPhoton.Rotation = (t * 90) % 360
+		gDisk1.Rotation = (t * 70) % 360
+		gDisk2.Rotation = (-t * 110) % 360
+		for i, h in ipairs(halos) do
+			h.stroke.Transparency = math.clamp(h.base + 0.15 * math.sin(t * 1.5 + i), 0, 1)
+		end
+	end
+end
+
+--------------------------------------------------------------------------------
 -- Config save / load   [BACKEND] swap file storage for remote/DB storage here
 --------------------------------------------------------------------------------
 local function CanFile()
@@ -403,7 +534,7 @@ local function AttachElements(target, container, Window)
 
 	local function Row(height)
 		local row = New("Frame", {
-			Size = UDim2.new(1, 0, 0, height or 36), BackgroundColor3 = C.Element,
+			Size = UDim2.new(1, 0, 0, height or 36), BackgroundColor3 = C.Element, BackgroundTransparency = Config.ElementAlpha,
 			BorderSizePixel = 0, LayoutOrder = nextOrder(), Parent = container,
 		})
 		Corner(row, 6)
@@ -459,7 +590,7 @@ local function AttachElements(target, container, Window)
 	function target:CreateParagraph(title, content)
 		local row = New("Frame", {
 			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-			BackgroundColor3 = C.Element, BorderSizePixel = 0,
+			BackgroundColor3 = C.Element, BackgroundTransparency = Config.ElementAlpha, BorderSizePixel = 0,
 			LayoutOrder = nextOrder(), Parent = container,
 		})
 		Corner(row, 6)
@@ -621,7 +752,7 @@ local function AttachElements(target, container, Window)
 		options = options or {}
 		local row = New("Frame", {
 			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-			BackgroundColor3 = C.Element, BorderSizePixel = 0, ClipsDescendants = true,
+			BackgroundColor3 = C.Element, BackgroundTransparency = Config.ElementAlpha, BorderSizePixel = 0, ClipsDescendants = true,
 			LayoutOrder = nextOrder(), Parent = container,
 		})
 		Corner(row, 6)
@@ -782,7 +913,7 @@ local function AttachElements(target, container, Window)
 	function target:CreateColorPicker(text, default, callback, flag)
 		local row = New("Frame", {
 			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-			BackgroundColor3 = C.Element, BorderSizePixel = 0, ClipsDescendants = true,
+			BackgroundColor3 = C.Element, BackgroundTransparency = Config.ElementAlpha, BorderSizePixel = 0, ClipsDescendants = true,
 			LayoutOrder = nextOrder(), Parent = container,
 		})
 		Corner(row, 6)
@@ -983,7 +1114,7 @@ local function AttachElements(target, container, Window)
 	function target:CreateGroupbox(title)
 		local box = New("Frame", {
 			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
-			BackgroundColor3 = C.Sidebar, BorderSizePixel = 0,
+			BackgroundColor3 = C.Sidebar, BackgroundTransparency = 0.35, BorderSizePixel = 0,
 			LayoutOrder = nextOrder(), Parent = container,
 		})
 		Corner(box, 8)
@@ -1074,8 +1205,29 @@ function Library:CreateWindow(opts)
 	})
 	Corner(Main, 10)
 	Stroke(Main)
+	New("UIGradient", { -- deep-space backdrop
+		Rotation = 60,
+		Color = ColorSequence.new(Color3.fromRGB(11, 7, 22), Color3.fromRGB(3, 3, 7)),
+		Parent = Main,
+	})
 	local scale = New("UIScale", { Scale = 1, Parent = Main })
 	Window.Main = Main
+
+	-- Space FX layer (created first so it renders under everything else)
+	local fxLayer = New("Frame", {
+		Name = "SpaceFX", Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+		ClipsDescendants = true, Parent = Main,
+	})
+	local HOLE_X, HOLE_Y = 0.82, 0.76 -- black hole position (fraction of window)
+	local updaters = {}
+	table.insert(updaters, CreateStarDust(fxLayer, 60, HOLE_X, HOLE_Y))
+	table.insert(updaters, CreateBlackHole(fxLayer, 110, UDim2.fromScale(HOLE_X, HOLE_Y), 0.5))
+	local fxStart = os.clock()
+	Connect(RunService.Heartbeat, function(dt)
+		if Window.Loaded and not Window.Visible then return end -- idle while hidden
+		local t = os.clock() - fxStart
+		for _, fn in ipairs(updaters) do fn(dt, t) end
+	end)
 
 	----------------------------------------------------------------- Title bar
 	local TitleBar = New("Frame", {
@@ -1140,7 +1292,7 @@ function Library:CreateWindow(opts)
 	})
 	local sw = opts.SidebarCollapsed and Config.SidebarCollapsedWidth or Config.SidebarWidth
 	local Sidebar = New("Frame", {
-		Size = UDim2.new(0, sw, 1, 0), BackgroundColor3 = C.Sidebar, BorderSizePixel = 0,
+		Size = UDim2.new(0, sw, 1, 0), BackgroundColor3 = C.Sidebar, BackgroundTransparency = 0.3, BorderSizePixel = 0,
 		ClipsDescendants = true, Parent = Body,
 	})
 	local tabList = New("ScrollingFrame", {
@@ -1342,22 +1494,25 @@ function Library:CreateWindow(opts)
 
 	local card = New("Frame", {
 		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(320, 130), BackgroundColor3 = C.Background, BorderSizePixel = 0, Parent = gui,
+		Size = UDim2.fromOffset(320, 190), BackgroundColor3 = C.Background, BorderSizePixel = 0,
+		ClipsDescendants = true, Parent = gui,
 	})
 	Corner(card, 10)
 	Stroke(card)
+	table.insert(updaters, CreateStarDust(card, 24, 0.5, 0.3))
+	table.insert(updaters, CreateBlackHole(card, 52, UDim2.new(0.5, 0, 0, 62), 0))
 	Text({
 		Text = opts.Title or "Vortex", Font = Config.FontBold, TextSize = 18,
-		Size = UDim2.new(1, 0, 0, 24), Position = UDim2.fromOffset(0, 20),
+		Size = UDim2.new(1, 0, 0, 24), Position = UDim2.fromOffset(0, 116),
 		TextXAlignment = Enum.TextXAlignment.Center, Parent = card,
 	})
 	local stepLbl = Text({
 		Text = "", TextSize = 12, TextColor3 = C.SubText,
-		Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 56),
+		Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 142),
 		TextXAlignment = Enum.TextXAlignment.Center, Parent = card,
 	})
 	local bar = New("Frame", {
-		Size = UDim2.new(1, -40, 0, 6), Position = UDim2.fromOffset(20, 94),
+		Size = UDim2.new(1, -40, 0, 6), Position = UDim2.fromOffset(20, 170),
 		BackgroundColor3 = C.Stroke, BorderSizePixel = 0, Parent = card,
 	})
 	Corner(bar, 3)
@@ -1376,6 +1531,8 @@ function Library:CreateWindow(opts)
 		end
 		if Library.Unloaded then return end
 		card:Destroy()
+		table.remove(updaters) -- drop loading-screen FX (dust + hole)
+		table.remove(updaters)
 		Window.Loaded = true
 		Window:Show()
 
