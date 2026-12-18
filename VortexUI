@@ -1690,6 +1690,148 @@ function Builders.Keybind(win, parent, text)
 	return {}
 end
 
+function Builders.Bind(win, parent, text, default, callback, flag)
+	local function parseKey(k)
+		if typeof(k) == "EnumItem" then
+			return k
+		end
+		if type(k) == "string" and k ~= "" and k ~= "None" then
+			local ok, r = pcall(function()
+				return Enum.KeyCode[k]
+			end)
+			if ok and r and r ~= Enum.KeyCode.Unknown then
+				return r
+			end
+		end
+		return nil
+	end
+
+	local value = parseKey(default)
+	if flag and type(win.Config[flag]) == "string" then
+		value = parseKey(win.Config[flag])
+	end
+
+	local item = Row(parent, 34)
+	Label({
+		Text = text,
+		Font = Enum.Font.GothamBold,
+		Position = UDim2.new(0, 10, 0, 0),
+		Size = UDim2.new(0.5, 0, 1, 0),
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = item,
+	})
+	local btn = New("TextButton", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -8, 0.5, 0),
+		Size = UDim2.fromOffset(110, 24),
+		BackgroundColor3 = Theme.Card,
+		Text = value and value.Name or "None",
+		TextColor3 = value and Theme.Accent or Theme.SubText,
+		Font = Enum.Font.GothamBold,
+		TextSize = 12,
+		AutoButtonColor = false,
+		BorderSizePixel = 0,
+		Parent = item,
+	})
+	Round(btn, 5)
+	local btnScale = New("UIScale", { Scale = 1, Parent = btn })
+
+	local obj = {}
+	local listening = false
+
+	local function render()
+		btn.Text = value and value.Name or "None"
+		Tween(btn, {
+			BackgroundColor3 = Theme.Card,
+			TextColor3 = value and Theme.Accent or Theme.SubText,
+		}, 0.2)
+	end
+	local function commit()
+		if flag then
+			Library.Flags[flag] = value and value.Name or "None"
+		end
+		win:_QueueSave()
+	end
+
+	function obj:Set(k)
+		value = parseKey(k)
+		render()
+		commit()
+	end
+	function obj:Get()
+		return value
+	end
+	function obj:Fire()
+		if Library.Cfg.motion then
+			btnScale.Scale = 0.85
+			Tween(btnScale, { Scale = 1 }, 0.35, EZ.Back, ED.Out)
+		end
+		btn.BackgroundColor3 = Theme.Accent
+		btn.TextColor3 = Theme.OnAccent
+		Tween(btn, { BackgroundColor3 = Theme.Card, TextColor3 = value and Theme.Accent or Theme.SubText }, 0.3)
+		SafeCall(callback, value)
+	end
+
+	btn.MouseEnter:Connect(function()
+		if not listening then
+			Tween(btn, { BackgroundColor3 = Theme.ItemHover }, 0.12)
+		end
+	end)
+	btn.MouseLeave:Connect(function()
+		if not listening then
+			Tween(btn, { BackgroundColor3 = Theme.Card }, 0.12)
+		end
+	end)
+
+	btn.MouseButton1Click:Connect(function()
+		if listening then
+			return
+		end
+		listening = true
+		win._listening = true
+		btn.Text = "press key..."
+		Tween(btn, { BackgroundColor3 = Theme.Accent, TextColor3 = Theme.OnAccent }, 0.15)
+		local conn
+		conn = UIS.InputBegan:Connect(function(input)
+			if input.UserInputType ~= Enum.UserInputType.Keyboard then
+				return
+			end
+			conn:Disconnect()
+			if input.KeyCode == Enum.KeyCode.Escape then
+			elseif input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.Delete then
+				value = nil
+				commit()
+			else
+				value = input.KeyCode
+				commit()
+			end
+			render()
+			task.delay(0.15, function()
+				listening = false
+				win._listening = false
+			end)
+		end)
+	end)
+	win:_Connect(UIS.InputBegan, function(input, gp)
+		if gp or win._listening or not value then
+			return
+		end
+		if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == value then
+			obj:Fire()
+		end
+	end)
+
+	if flag then
+		Library.Flags[flag] = value and value.Name or "None"
+		Library._Setters[flag] = function(v)
+			if type(v) == "string" then
+				obj:Set(v)
+			end
+		end
+	end
+	return obj
+end
+
 -- ===================================================== SECTION / TAB API
 local Methods = {
 	CreateLabel = Builders.Label,
@@ -1699,6 +1841,7 @@ local Methods = {
 	CreateSlider = Builders.Slider,
 	CreateInput = Builders.Input,
 	CreateKeybind = Builders.Keybind,
+	CreateBind = Builders.Bind,
 	CreateDropdown = function(win, parent, text, options, default, callback, flag)
 		return Builders.Dropdown(win, parent, text, options, default, callback, flag, false)
 	end,
